@@ -86,6 +86,15 @@ Default **`127.0.0.1`**. Bind address for the HTTP transports. Use `0.0.0.0`
 to accept connections from other hosts (and remember to put an auth layer
 in front — see `GNOSIS_MCP_API_KEY`).
 
+### `GNOSIS_MCP_ALLOWED_HOSTS`
+
+Comma-separated HTTP Host values for MCP Streamable HTTP and SSE.
+For example, set `GNOSIS_MCP_ALLOWED_HOSTS=docs.example.com,docs.example.com:8443`
+to allow those exact authorities. Use hostnames and optional ports without a
+scheme or path. The default loopback entries remain allowed. DNS-rebinding
+protection stays enabled and the Origin policy is unchanged. Set this
+independently of the socket bind address in `GNOSIS_MCP_HOST`.
+
 ### `GNOSIS_MCP_PORT`
 
 Default **`8000`**. Port for the HTTP transport.
