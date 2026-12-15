@@ -1118,9 +1118,11 @@ class TestRemoteQueryEmbedding:
         monkeypatch.setattr(embed_mod, "embed_texts", _fake_embed)
         _use_remote_provider(writable_ctx)
 
-        await search_docs("where is the dispense outbox")
+        await search_docs("where is the retry queue documented")
 
-        assert calls["embedded"] == ["Instruct: find docs\nQuery:where is the dispense outbox"]
+        assert calls["embedded"] == [
+            "Instruct: find docs\nQuery:where is the retry queue documented"
+        ]
         assert calls["embed_kwargs"]["provider"] == "custom"
         assert calls["embed_kwargs"]["model"] == "remote-model"
         assert calls["embed_kwargs"]["url"] == "http://embedder.local/v1/embeddings"
@@ -1188,7 +1190,7 @@ class TestRemoteQueryEmbedding:
         monkeypatch.setattr(embed_mod, "embed_texts", _fake_embed)
         _use_remote_provider(writable_ctx, embed_query_prefix="")
 
-        await get_context(topic="how are doses queued offline")
+        await get_context(topic="how does the cache expire")
 
-        assert calls["embedded"] == ["how are doses queued offline"]
+        assert calls["embedded"] == ["how does the cache expire"]
         assert calls["query_embedding"] == [0.4, 0.5]

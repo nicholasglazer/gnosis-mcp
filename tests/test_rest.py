@@ -297,10 +297,10 @@ class TestContextEndpoint:
         monkeypatch.setattr(embed_mod, "embed_texts", _fake_embed)
 
         with TestClient(create_rest_app(config)) as client:
-            r = client.get("/api/search", params={"q": "dispense outbox"})
+            r = client.get("/api/search", params={"q": "retry queue"})
 
         assert r.status_code == 200
-        assert calls["embedded"] == ["dispense outbox"]
+        assert calls["embedded"] == ["retry queue"]
         assert calls["dimensions"] == 1024
         assert calls["query_embedding"] == [0.1, 0.2, 0.3]
 
