@@ -752,6 +752,7 @@ def cmd_ingest(args: argparse.Namespace) -> None:
                 batch_size=config.embed_batch_size,
                 dim=config.embed_dim,
                 pooling=config.embed_pooling,
+                dimensions=config.embed_dimensions,
             )
             log.info(
                 "Embedded: %d/%d chunks (%d errors)",
@@ -853,12 +854,13 @@ def cmd_search(args: argparse.Namespace) -> None:
                     model = "MongoDB/mdbr-leaf-ir"
 
                 vectors = embed_texts(
-                    [args.query],
+                    [config.embed_query_prefix + args.query],
                     provider=provider,
                     model=model,
                     api_key=config.embed_api_key,
                     url=config.embed_url,
                     dim=config.embed_dim,
+                    dimensions=config.embed_dimensions,
                 )
                 query_embedding = vectors[0] if vectors else None
 
@@ -952,6 +954,7 @@ def cmd_embed(args: argparse.Namespace) -> None:
             dry_run=args.dry_run,
             dim=dim,
             pooling=config.embed_pooling,
+            dimensions=config.embed_dimensions,
         )
 
         if args.dry_run:
