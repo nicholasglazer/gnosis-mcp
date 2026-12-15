@@ -182,13 +182,21 @@ class GnosisMcpConfig:
     # token; bge-m3 and the other BGE dense models are trained for it and lose
     # ranking quality under mean pooling).
     embed_pooling: str = "mean"
-    # Local provider only: max seconds a single embed_texts() call may run
-    # off-loop before search_docs/get_context give up on it and degrade to
+    # Max seconds a query-embedding call (local inference or a remote request)
+    # may run off-loop before search_docs/get_context give up on it and degrade to
     # keyword-only search. Guards against onnxruntime stalling indefinitely
     # under host memory pressure (cgroup memory.high reclaim can block a
     # thread forever when the host is out of swap) instead of hanging every
     # concurrent MCP session behind it.
     embed_timeout: int = 15
+    # OpenAI-compatible providers only: when set, sent as the request's
+    # `dimensions` field, so a Matryoshka model (text-embedding-3-*,
+    # Qwen3-Embedding) returns vectors that fit `embedding_dim`. Unset sends
+    # nothing, as before.
+    embed_dimensions: int | None = None
+    # Prepended to search queries (never to stored chunks) before they are
+    # embedded. Instruction-tuned embedders such as Qwen3-Embedding expect one.
+    embed_query_prefix: str = ""
 
     # REST API (disabled by default)
     rest: bool = False
@@ -299,6 +307,10 @@ class GnosisMcpConfig:
             raise ValueError(
                 f"GNOSIS_MCP_EMBED_PROVIDER must be one of {_VALID_EMBED_PROVIDERS}, "
                 f"got {self.embed_provider!r}"
+            )
+        if self.embed_dimensions is not None and self.embed_dimensions < 1:
+            raise ValueError(
+                f"GNOSIS_MCP_EMBED_DIMENSIONS must be >= 1, got {self.embed_dimensions}"
             )
         if self.embed_batch_size < 1:
             raise ValueError(
@@ -434,6 +446,8 @@ class GnosisMcpConfig:
             embed_batch_size=env_int("EMBED_BATCH_SIZE", 50),
             embed_pooling=env("EMBED_POOLING", "mean"),
             embed_timeout=env_int("EMBED_TIMEOUT", 15),
+            embed_dimensions=(env_int("EMBED_DIMENSIONS", 0) if env("EMBED_DIMENSIONS") else None),
+            embed_query_prefix=env("EMBED_QUERY_PREFIX", ""),
             rest=env("REST", "").lower() in ("1", "true", "yes"),
             access_log=env("ACCESS_LOG", "true").lower() in ("1", "true", "yes"),
             cors_origins=env("CORS_ORIGINS"),

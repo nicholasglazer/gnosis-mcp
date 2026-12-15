@@ -108,6 +108,7 @@ async def _process_changes(
             url=config.embed_url,
             batch_size=config.embed_batch_size,
             dim=config.embed_dim,
+            dimensions=config.embed_dimensions,
         )
         if result.embedded > 0:
             log.info("Watch: embedded %d chunks", result.embedded)

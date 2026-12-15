@@ -258,6 +258,52 @@ class TestContextEndpoint:
         assert calls["embedded"] == [topic]
         assert calls["query_embedding"] == [0.1, 0.2, 0.3]
 
+    def test_search_embeds_query_with_remote_provider(self, monkeypatch, tmp_path):
+        """/api/search embeds the query through a remote provider, not only local."""
+        import gnosis_mcp.embed as embed_mod
+        from gnosis_mcp.backend import create_backend
+        from gnosis_mcp.rest import create_rest_app
+        from gnosis_mcp.sqlite_backend import SqliteBackend
+
+        monkeypatch.setenv("GNOSIS_MCP_DATABASE_URL", str(tmp_path / "remote-embed.db"))
+        monkeypatch.delenv("DATABASE_URL", raising=False)
+        monkeypatch.setenv("GNOSIS_MCP_REST", "true")
+        monkeypatch.setenv("GNOSIS_MCP_EMBED_PROVIDER", "custom")
+        monkeypatch.setenv("GNOSIS_MCP_EMBED_URL", "http://embedder.local/v1/embeddings")
+        monkeypatch.setenv("GNOSIS_MCP_EMBED_DIMENSIONS", "1024")
+
+        config = GnosisMcpConfig.from_env()
+
+        async def _init_schema():
+            backend = create_backend(config)
+            await backend.startup()
+            await backend.init_schema()
+            await backend.shutdown()
+
+        asyncio.run(_init_schema())
+
+        calls = {}
+
+        async def _spy_search(self, query, **kwargs):
+            calls.update(kwargs)
+            return []
+
+        def _fake_embed(texts, **kwargs):
+            calls["embedded"] = texts
+            calls["dimensions"] = kwargs.get("dimensions")
+            return [[0.1, 0.2, 0.3]]
+
+        monkeypatch.setattr(SqliteBackend, "search", _spy_search)
+        monkeypatch.setattr(embed_mod, "embed_texts", _fake_embed)
+
+        with TestClient(create_rest_app(config)) as client:
+            r = client.get("/api/search", params={"q": "retry queue"})
+
+        assert r.status_code == 200
+        assert calls["embedded"] == ["retry queue"]
+        assert calls["dimensions"] == 1024
+        assert calls["query_embedding"] == [0.1, 0.2, 0.3]
+
     def test_context_with_limit(self, seeded_client):
         r = seeded_client.get("/api/context?limit=1")
         assert r.status_code == 200

@@ -8,6 +8,19 @@ Versioning follows [Semantic Versioning](https://semver.org/) (pre-1.0).
 ## [Unreleased]
 
 ### Added
+
+- **Queries are embedded with a remote provider too.** `search_docs`,
+  `get_context`, `/api/search` and `/api/context` auto-embedded the query only
+  when `GNOSIS_MCP_EMBED_PROVIDER=local`. With `openai`, `ollama` or `custom`
+  the chunks had vectors, but every search silently ran keyword-only. The query
+  is now embedded with whichever provider is configured, time-boxed by
+  `GNOSIS_MCP_EMBED_TIMEOUT`, and still falls back to keyword search on any
+  failure.
+- **`GNOSIS_MCP_EMBED_DIMENSIONS`** sends `dimensions` to OpenAI-compatible
+  providers, so a Matryoshka model larger than the HNSW limit (for example a
+  2560-dim Qwen3-Embedding) can fill a 1024-dim column.
+- **`GNOSIS_MCP_EMBED_QUERY_PREFIX`** prepends an instruction to queries only,
+  as instruction-tuned embedders expect.
 ### Changed
 ### Fixed
 ### Security

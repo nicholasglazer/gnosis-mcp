@@ -1072,3 +1072,125 @@ class TestClientNeutralProtocolSurface:
     def test_client_name_is_none_without_a_session(self):
         """In-process callers have no session; the helper must degrade, not raise."""
         assert server_mod._client_name() is None
+
+
+# ---------------------------------------------------------------------------
+# Query embedding through a remote (OpenAI-compatible / Ollama) provider
+# ---------------------------------------------------------------------------
+
+
+def _use_remote_provider(ctx, **overrides):
+    values = {
+        "embed_provider": "custom",
+        "embed_model": "remote-model",
+        "embed_url": "http://embedder.local/v1/embeddings",
+        "embed_api_key": "k",
+        "embed_dimensions": 1024,
+        "embed_query_prefix": "Instruct: find docs\nQuery:",
+    }
+    values.update(overrides)
+    for key, value in values.items():
+        object.__setattr__(ctx.config, key, value)
+
+
+class TestRemoteQueryEmbedding:
+    @pytest.mark.asyncio
+    async def test_search_docs_embeds_query_with_remote_provider(self, writable_ctx, monkeypatch):
+        """A remote provider embeds the query too, not only the stored chunks.
+
+        Before, only `local` auto-embedded queries; with a remote provider the
+        documents had vectors but every search silently ran keyword-only.
+        """
+        import gnosis_mcp.embed as embed_mod
+
+        calls = {}
+
+        async def _spy_search(query, **kwargs):
+            calls.update(kwargs)
+            return []
+
+        def _fake_embed(texts, **kwargs):
+            calls["embedded"] = texts
+            calls["embed_kwargs"] = kwargs
+            return [[0.1, 0.2, 0.3]]
+
+        monkeypatch.setattr(writable_ctx.backend, "search", _spy_search)
+        monkeypatch.setattr(embed_mod, "embed_texts", _fake_embed)
+        _use_remote_provider(writable_ctx)
+
+        await search_docs("where is the retry queue documented")
+
+        assert calls["embedded"] == [
+            "Instruct: find docs\nQuery:where is the retry queue documented"
+        ]
+        assert calls["embed_kwargs"]["provider"] == "custom"
+        assert calls["embed_kwargs"]["model"] == "remote-model"
+        assert calls["embed_kwargs"]["url"] == "http://embedder.local/v1/embeddings"
+        assert calls["embed_kwargs"]["api_key"] == "k"
+        assert calls["embed_kwargs"]["dimensions"] == 1024
+        assert calls["query_embedding"] == [0.1, 0.2, 0.3]
+
+    @pytest.mark.asyncio
+    async def test_remote_failure_degrades_to_keyword_search(self, writable_ctx, monkeypatch):
+        import urllib.error
+
+        import gnosis_mcp.embed as embed_mod
+
+        calls = {}
+
+        async def _spy_search(query, **kwargs):
+            calls.update(kwargs)
+            return []
+
+        def _boom(texts, **kwargs):
+            raise urllib.error.URLError("connection refused")
+
+        monkeypatch.setattr(writable_ctx.backend, "search", _spy_search)
+        monkeypatch.setattr(embed_mod, "embed_texts", _boom)
+        _use_remote_provider(writable_ctx)
+
+        assert json.loads(await search_docs("anything")) == []
+        assert calls["query_embedding"] is None
+
+    @pytest.mark.asyncio
+    async def test_caller_supplied_embedding_wins(self, writable_ctx, monkeypatch):
+        import gnosis_mcp.embed as embed_mod
+
+        calls = {}
+
+        async def _spy_search(query, **kwargs):
+            calls.update(kwargs)
+            return []
+
+        def _fail(texts, **kwargs):
+            raise AssertionError("must not embed when the caller passed a vector")
+
+        monkeypatch.setattr(writable_ctx.backend, "search", _spy_search)
+        monkeypatch.setattr(embed_mod, "embed_texts", _fail)
+        _use_remote_provider(writable_ctx)
+
+        await search_docs("anything", query_embedding=[0.9, 0.8])
+        assert calls["query_embedding"] == [0.9, 0.8]
+
+    @pytest.mark.asyncio
+    async def test_get_context_topic_embeds_with_remote_provider(self, writable_ctx, monkeypatch):
+        import gnosis_mcp.embed as embed_mod
+
+        calls = {}
+
+        async def _spy_search(query, **kwargs):
+            calls.update(kwargs)
+            return []
+
+        def _fake_embed(texts, **kwargs):
+            calls["embedded"] = texts
+            return [[0.4, 0.5]]
+
+        monkeypatch.setattr(writable_ctx.backend, "search", _spy_search)
+        monkeypatch.setattr(embed_mod, "embed_texts", _fake_embed)
+        _use_remote_provider(writable_ctx, embed_query_prefix="")
+
+        await get_context(topic="how does the cache expire")
+
+        assert calls["embedded"] == ["how does the cache expire"]
+        assert calls["query_embedding"] == [0.4, 0.5]
