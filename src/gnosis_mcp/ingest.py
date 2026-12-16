@@ -72,6 +72,7 @@ _H1_RE = re.compile(r"^# (.+)$", re.MULTILINE)
 _H2_RE = re.compile(r"^## (.+)$", re.MULTILINE)
 _HEADING_RE = re.compile(r"^(#{2,4}) (.+)$", re.MULTILINE)
 _FENCED_CODE_RE = re.compile(r"^(`{3,}|~{3,})", re.MULTILINE)
+_TABLE_SEPARATOR_RE = re.compile(r"^\|(?:\s*:?-+:?\s*\|)+$")
 
 
 @dataclass
@@ -436,6 +437,58 @@ def _is_in_protected(pos: int, ranges: list[tuple[int, int]]) -> bool:
     return False
 
 
+def _split_oversized_tables(text: str, max_size: int) -> list[str]:
+    """Cut tables longer than max_size into smaller tables of whole rows.
+
+    Each part repeats the header and separator rows, so it is still a valid table and its
+    columns keep their names. A row longer than max_size stays whole, and tables inside
+    fenced code blocks are left alone. Text around a table comes back as separate parts.
+    """
+    lines = text.split("\n")
+    parts: list[str] = []
+    buf: list[str] = []
+    fence = ""
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        stripped = line.strip()
+        marker = _FENCED_CODE_RE.match(stripped)
+        if marker and (not fence or marker.group(1)[0] == fence):
+            fence = "" if fence else marker.group(1)[0]
+        is_row = not fence and stripped.startswith("|") and stripped.endswith("|")
+        if not is_row:
+            buf.append(line)
+            i += 1
+            continue
+        end = i
+        while end < len(lines) and (s := lines[end].strip()).startswith("|") and s.endswith("|"):
+            end += 1
+        table = lines[i:end]
+        has_header = len(table) > 2 and _TABLE_SEPARATOR_RE.match(table[1].strip())
+        if not has_header or len("\n".join(table)) <= max_size:
+            buf.extend(table)
+            i = end
+            continue
+        if buf:
+            parts.append("\n".join(buf))
+            buf = []
+        header = table[:2]
+        size = len("\n".join(header))
+        rows: list[str] = []
+        rows_len = 0
+        for row in table[2:]:
+            if rows and size + rows_len + 1 + len(row) > max_size:
+                parts.append("\n".join(header + rows))
+                rows, rows_len = [], 0
+            rows.append(row)
+            rows_len += 1 + len(row)
+        parts.append("\n".join(header + rows))
+        i = end
+    if buf:
+        parts.append("\n".join(buf))
+    return [p for p in parts if p.strip()] or [text]
+
+
 def _split_paragraphs_safe(text: str, max_size: int) -> list[str]:
     """Split text at paragraph boundaries, never inside code blocks or tables."""
     if len(text) <= max_size:
@@ -454,13 +507,17 @@ def _split_paragraphs_safe(text: str, max_size: int) -> list[str]:
             split_points.append(idx)
         idx += 2
 
-    if not split_points:
-        # No safe splits — return as-is (better too large than broken)
-        return [text]
-
     # Build segments between split points
     boundaries = [0] + [sp + 2 for sp in split_points] + [len(text)]
-    segments = [text[boundaries[i] : boundaries[i + 1]] for i in range(len(boundaries) - 1)]
+    segments: list[str] = []
+    for i in range(len(boundaries) - 1):
+        seg = text[boundaries[i] : boundaries[i + 1]]
+        if len(seg) <= max_size:
+            segments.append(seg)
+            continue
+        # An oversized table is the one protected range that can be cut safely: by rows.
+        # Anything else that is too large is kept whole (better too large than broken).
+        segments.extend(p + "\n\n" for p in _split_oversized_tables(seg, max_size))
 
     # Greedily pack segments into chunks
     chunks: list[str] = []
