@@ -5,6 +5,7 @@ from __future__ import annotations
 import ipaddress
 import json
 import logging
+import os
 import socket
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
@@ -13,6 +14,7 @@ from urllib.parse import urlparse
 
 from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.exceptions import ToolError
+from mcp.server.transport_security import TransportSecuritySettings
 
 from gnosis_mcp import __version__
 from gnosis_mcp.blocking import embed_local, run_bounded
@@ -80,11 +82,26 @@ async def _lifespan(server) -> AsyncIterator[AppContext]:
         yield app
 
 
+def _transport_security() -> TransportSecuritySettings:
+    configured_hosts = os.environ.get("GNOSIS_MCP_ALLOWED_HOSTS", "")
+    return TransportSecuritySettings(
+        enable_dns_rebinding_protection=True,
+        allowed_hosts=[
+            "127.0.0.1:*",
+            "localhost:*",
+            "[::1]:*",
+            *(host.strip() for host in configured_hosts.split(",") if host.strip()),
+        ],
+        allowed_origins=["http://127.0.0.1:*", "http://localhost:*", "http://[::1]:*"],
+    )
+
+
 mcp = FastMCP(
     "gnosis-mcp",
     instructions=_INSTRUCTIONS,
     lifespan=_lifespan,
     streamable_http_path="/mcp",
+    transport_security=_transport_security(),
 )
 
 # FastMCP never forwards a version to the low-level server, which then reports the

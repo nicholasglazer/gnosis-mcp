@@ -167,6 +167,12 @@ journalctl -u gnosis-mcp -f
 
 ## Reverse proxy
 
+When your reverse proxy forwards the public Host header to MCP, set
+`GNOSIS_MCP_ALLOWED_HOSTS` to that value, including any explicit port. For
+example, set `GNOSIS_MCP_ALLOWED_HOSTS=docs.example.com` when forwarding
+`Host: docs.example.com`. This setting is independent of the listening
+address configured through `GNOSIS_MCP_HOST`.
+
 ### Nginx
 
 ```nginx
