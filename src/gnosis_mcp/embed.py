@@ -17,6 +17,9 @@ __all__ = ["embed_texts", "embed_pending", "get_provider_url", "contextual_heade
 
 log = logging.getLogger("gnosis_mcp")
 _USER_AGENT = f"gnosis-mcp/{__version__}"
+# embed_pending stops after this many chunks in a row fail on their own: that is an outage,
+# not one bad chunk.
+_MAX_CONSECUTIVE_FAILURES = 3
 
 # Default URLs per provider
 _PROVIDER_URLS = {
@@ -201,11 +204,29 @@ async def embed_pending(
         if total_null == 0:
             return EmbedResult(embedded=0, total_null=0, errors=0)
 
+        def embed(texts: list[str]) -> list[list[float]]:
+            return embed_texts(
+                texts,
+                provider,
+                model,
+                api_key,
+                url,
+                dim=dim,
+                **({"pooling": pooling} if pooling else {}),
+                **({"dimensions": dimensions} if dimensions else {}),
+            )
+
         embedded = 0
         errors = 0
+        # Chunks the provider refused or timed out on, alone. They keep a NULL embedding and
+        # are left out for the rest of this run; the pending query returns them first every
+        # time, so without this one bad chunk would stop every chunk after it.
+        failed: set[int] = set()
+        consecutive_failures = 0
 
         while True:
-            rows = await backend.get_pending_embeddings(batch_size)
+            rows = await backend.get_pending_embeddings(batch_size + len(failed))
+            rows = [r for r in rows if r["id"] not in failed][:batch_size]
             if not rows:
                 break
 
@@ -215,24 +236,38 @@ async def embed_pending(
             ]
 
             try:
-                vectors = embed_texts(
-                    texts,
-                    provider,
-                    model,
-                    api_key,
-                    url,
-                    dim=dim,
-                    **({"pooling": pooling} if pooling else {}),
-                    **({"dimensions": dimensions} if dimensions else {}),
-                )
+                vectors = embed(texts)
             except Exception:
                 log.exception("Embedding batch failed (ids %d-%d)", ids[0], ids[-1])
-                errors += len(ids)
-                break
+            else:
+                for row_id, vector in zip(ids, vectors):
+                    await backend.set_embedding(row_id, vector)
+                    embedded += 1
+                consecutive_failures = 0
+                continue
 
-            for row_id, vector in zip(ids, vectors):
+            # Retry the failed batch one chunk at a time. A one-chunk batch has just failed
+            # alone, so it is not sent again.
+            for row_id, text in zip(ids, texts):
+                try:
+                    if len(ids) == 1:
+                        raise RuntimeError("single-chunk batch failed")
+                    vector = embed([text])[0]
+                except Exception:
+                    log.warning("Embedding chunk %d failed, skipping it in this run", row_id)
+                    failed.add(row_id)
+                    errors += 1
+                    consecutive_failures += 1
+                    if consecutive_failures >= _MAX_CONSECUTIVE_FAILURES:
+                        log.error(
+                            "%d chunks in a row failed: the provider looks down, stopping",
+                            consecutive_failures,
+                        )
+                        return EmbedResult(embedded=embedded, total_null=total_null, errors=errors)
+                    continue
                 await backend.set_embedding(row_id, vector)
                 embedded += 1
+                consecutive_failures = 0
 
         return EmbedResult(embedded=embedded, total_null=total_null, errors=errors)
     finally:

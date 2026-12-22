@@ -449,6 +449,90 @@ class TestEmbedPending:
         mock_backend.shutdown.assert_awaited_once()
 
 
+class TestEmbedPendingSkipsBadChunks:
+    """One chunk the provider cannot embed must not stop the chunks after it."""
+
+    @staticmethod
+    def _backend(pending: dict[int, str]) -> AsyncMock:
+        backend = AsyncMock()
+        backend.count_pending_embeddings.return_value = len(pending)
+
+        async def get_pending(limit):
+            return [
+                {"id": i, "content": pending[i], "title": None, "file_path": f"f{i}.md"}
+                for i in sorted(pending)[:limit]
+            ]
+
+        async def set_embedding(chunk_id, vector):
+            pending.pop(chunk_id)
+
+        backend.get_pending_embeddings.side_effect = get_pending
+        backend.set_embedding.side_effect = set_embedding
+        return backend
+
+    @pytest.mark.asyncio
+    async def test_bad_chunk_in_first_batch_is_skipped_and_the_rest_embedded(self, monkeypatch):
+        pending = {1: "a", 2: "too long", 3: "c", 4: "d", 5: "e"}
+        backend = self._backend(pending)
+        monkeypatch.setattr("gnosis_mcp.backend.create_backend", lambda cfg: backend)
+
+        def embed(texts, provider, model, api_key, url, dim=None):
+            if any("too long" in t for t in texts):
+                raise RuntimeError("timed out")
+            return [[0.1]] * len(texts)
+
+        monkeypatch.setattr("gnosis_mcp.embed.embed_texts", embed)
+
+        config = GnosisMcpConfig(database_url=":memory:", backend="sqlite")
+        result = await embed_pending(config=config, provider="openai", model="m", batch_size=3)
+
+        assert result.embedded == 4
+        assert result.errors == 1
+        assert list(pending) == [2]
+
+    @pytest.mark.asyncio
+    async def test_consecutive_failures_stop_the_run(self, monkeypatch):
+        pending = {i: f"t{i}" for i in range(1, 11)}
+        backend = self._backend(pending)
+        monkeypatch.setattr("gnosis_mcp.backend.create_backend", lambda cfg: backend)
+        calls = []
+
+        def embed(texts, provider, model, api_key, url, dim=None):
+            calls.append(len(texts))
+            raise RuntimeError("connection refused")
+
+        monkeypatch.setattr("gnosis_mcp.embed.embed_texts", embed)
+
+        config = GnosisMcpConfig(database_url=":memory:", backend="sqlite")
+        result = await embed_pending(config=config, provider="openai", model="m", batch_size=10)
+
+        assert calls == [10, 1, 1, 1]
+        assert result.embedded == 0
+        assert result.errors == 3
+
+    @pytest.mark.asyncio
+    async def test_single_chunk_batch_is_not_sent_twice(self, monkeypatch):
+        pending = {1: "too long", 2: "b", 3: "c"}
+        backend = self._backend(pending)
+        monkeypatch.setattr("gnosis_mcp.backend.create_backend", lambda cfg: backend)
+        sent = []
+
+        def embed(texts, provider, model, api_key, url, dim=None):
+            sent.extend(texts)
+            if any("too long" in t for t in texts):
+                raise RuntimeError("timed out")
+            return [[0.1]] * len(texts)
+
+        monkeypatch.setattr("gnosis_mcp.embed.embed_texts", embed)
+
+        config = GnosisMcpConfig(database_url=":memory:", backend="sqlite")
+        result = await embed_pending(config=config, provider="openai", model="m", batch_size=1)
+
+        assert sum("too long" in t for t in sent) == 1
+        assert result.embedded == 2
+        assert result.errors == 1
+
+
 class TestContextualHeader:
     def test_with_title_and_path(self):
         result = contextual_header("guides/setup.md", "Installation")
