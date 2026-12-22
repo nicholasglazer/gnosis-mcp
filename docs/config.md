@@ -272,6 +272,27 @@ Bearer token for the remote provider.
 Default **`50`**. Minimum `1`. Balances provider rate limits against ingest
 throughput.
 
+### `GNOSIS_MCP_EMBED_DIMENSIONS`
+
+Unset by default. Minimum `1`. For `openai` and `custom` providers, sent as the
+request's `dimensions` field when chunks and queries are embedded, so a
+Matryoshka model (`text-embedding-3-*`, Qwen3-Embedding) returns vectors that
+fit `GNOSIS_MCP_EMBEDDING_DIM`. Unset sends no `dimensions` field.
+
+### `GNOSIS_MCP_EMBED_QUERY_PREFIX`
+
+Default empty. Prepended to search queries, never to stored chunks, before the
+query is embedded. Instruction-tuned embedders expect one, for example
+Qwen3-Embedding: `Instruct: Given a question, retrieve the passage that answers it\nQuery:`
+(with a real newline).
+
+### Query embedding
+
+`search_docs`, `get_context`, `/api/search` and `/api/context` embed the query
+with the configured provider, local or remote, unless the caller passes
+`query_embedding`. A remote call is time-boxed by `GNOSIS_MCP_EMBED_TIMEOUT`;
+any failure falls back to keyword-only search.
+
 ---
 
 ## Reranking

@@ -17,7 +17,7 @@ from mcp.server.fastmcp.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
 
 from gnosis_mcp import __version__
-from gnosis_mcp.blocking import embed_local, run_bounded
+from gnosis_mcp.blocking import embed_local, embed_query, run_bounded
 from gnosis_mcp.db import AppContext, app_lifespan
 
 __all__ = ["mcp"]
@@ -502,23 +502,12 @@ async def search_docs(
     limit = max(1, min(cfg.search_limit_max, limit))
     preview = cfg.content_preview_chars
 
-    # Auto-embed query when local provider is available and no embedding provided.
-    # On any failure — ImportError, HuggingFace 401/network error, tokenizer
-    # missing, wrong model name — degrade gracefully to keyword-only search.
-    # Without this, a misconfigured embed_model would make the entire
-    # search_docs tool raise instead of returning useful FTS results.
-    if query_embedding is None and cfg.embed_provider == "local":
-        try:
-            vectors = await embed_local([query], cfg)
-            query_embedding = vectors[0] if vectors else None
-        except ImportError:
-            pass  # [embeddings] not installed
-        except Exception as exc:
-            log.warning(
-                "Auto-embed failed (%s) — falling back to keyword search. "
-                "Check GNOSIS_MCP_EMBED_MODEL if this persists.",
-                exc,
-            )
+    # Auto-embed the query with the configured provider (local or remote) when
+    # the caller passed no vector. `embed_query` degrades to keyword-only
+    # search on any failure — ImportError, network error, wrong model name —
+    # so a misconfigured embedder never makes the whole search_docs tool raise.
+    if query_embedding is None:
+        query_embedding = await embed_query(query, cfg)
 
     try:
         results = await ctx.backend.search(
@@ -856,15 +845,7 @@ async def get_context(
             # keyword search alone finds nothing for one — "how does X work"
             # shares no tsvector terms with any chunk. Auto-embed exactly as
             # search_docs does, degrading to keyword-only on any failure.
-            query_embedding = None
-            if cfg.embed_provider == "local":
-                try:
-                    vectors = await embed_local([topic], cfg)
-                    query_embedding = vectors[0] if vectors else None
-                except ImportError:
-                    pass  # [embeddings] not installed
-                except Exception as exc:
-                    log.warning("Auto-embed failed (%s); serving keyword-only results", exc)
+            query_embedding = await embed_query(topic, cfg)
             results = await ctx.backend.search(
                 topic,
                 category=category,

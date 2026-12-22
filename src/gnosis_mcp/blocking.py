@@ -16,9 +16,12 @@ didn't grow an already-oversized file further.
 from __future__ import annotations
 
 import asyncio
+import logging
 from typing import Callable, TypeVar
 
-__all__ = ["run_bounded", "embed_local"]
+__all__ = ["run_bounded", "embed_local", "embed_query"]
+
+log = logging.getLogger("gnosis_mcp")
 
 T = TypeVar("T")
 
@@ -59,3 +62,44 @@ async def embed_local(texts: list[str], cfg) -> list[list[float]]:
         pooling=cfg.embed_pooling,
         timeout=cfg.embed_timeout,
     )
+
+
+async def embed_query(text: str, cfg) -> list[float] | None:
+    """Embed one search query with the configured provider, or return None.
+
+    Shared by `search_docs`, `get_context` and the REST search and context
+    endpoints. `local` runs through `embed_local`; a remote provider runs its
+    blocking HTTP request in a thread, time-boxed by `embed_timeout`.
+    `embed_query_prefix` is prepended to the query only, never to stored
+    chunks. Any failure (missing extra, network error, wrong model name)
+    returns None, so the caller degrades to keyword-only search instead of
+    failing the request.
+    """
+    provider = cfg.embed_provider
+    if not provider:
+        return None
+    text = cfg.embed_query_prefix + text
+    try:
+        if provider == "local":
+            vectors = await embed_local([text], cfg)
+        else:
+            from gnosis_mcp.embed import embed_texts
+
+            vectors = await asyncio.wait_for(
+                asyncio.to_thread(
+                    embed_texts,
+                    [text],
+                    provider=provider,
+                    model=cfg.embed_model,
+                    api_key=cfg.embed_api_key,
+                    url=cfg.embed_url,
+                    dimensions=cfg.embed_dimensions,
+                ),
+                timeout=cfg.embed_timeout,
+            )
+    except ImportError:
+        return None  # [embeddings] not installed
+    except Exception as exc:
+        log.warning("Query embedding failed (%s); falling back to keyword search", exc)
+        return None
+    return vectors[0] if vectors else None

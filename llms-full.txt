@@ -223,6 +223,8 @@ All settings via GNOSIS_MCP_* environment variables. Nothing required for SQLite
 - GNOSIS_MCP_EMBED_API_KEY — API key for embedding provider (default: none)
 - GNOSIS_MCP_EMBED_URL — Custom embedding endpoint URL (default: none)
 - GNOSIS_MCP_EMBED_BATCH_SIZE — Chunks per embedding batch, min 1 (default: 50)
+- GNOSIS_MCP_EMBED_DIMENSIONS — Sent as `dimensions` to openai/custom providers, min 1 (default: none, field not sent)
+- GNOSIS_MCP_EMBED_QUERY_PREFIX — Prepended to search queries only, before embedding (default: empty)
 
 ### Tuning
 - GNOSIS_MCP_CONTENT_PREVIEW_CHARS — Characters in search previews, min 50 (default: 200)

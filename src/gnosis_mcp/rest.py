@@ -30,6 +30,7 @@ from starlette.routing import Mount, Route
 
 from gnosis_mcp import __version__
 from gnosis_mcp.backend import DocBackend, create_backend
+from gnosis_mcp.blocking import embed_query
 from gnosis_mcp.config import GnosisMcpConfig
 
 __all__ = ["create_rest_app", "create_combined_app"]
@@ -262,26 +263,10 @@ async def search(request: Request) -> JSONResponse:
 
     category = request.query_params.get("category") or None
 
-    # Auto-embed for hybrid search when local provider is configured.
+    # Auto-embed for hybrid search with the configured provider (local or remote).
     # Degrade to keyword search on any failure so /api/search never 500s
     # because of a transient HF outage or a mis-set GNOSIS_MCP_EMBED_MODEL.
-    query_embedding = None
-    if cfg.embed_provider == "local":
-        try:
-            from gnosis_mcp.embed import embed_texts
-
-            vectors = embed_texts(
-                [q],
-                provider="local",
-                model=cfg.embed_model,
-                dim=cfg.embed_dim,
-                pooling=cfg.embed_pooling,
-            )
-            query_embedding = vectors[0] if vectors else None
-        except ImportError:
-            pass
-        except Exception as exc:
-            log.warning("Auto-embed failed (%s); serving keyword-only results", exc)
+    query_embedding = await embed_query(q, cfg)
 
     try:
         results = await backend.search(
@@ -406,23 +391,7 @@ async def get_context(request: Request) -> JSONResponse:
             # Same auto-embed as /api/search: a natural-language topic matches
             # nothing by keyword alone, so without the vector leg this endpoint
             # returned [] for every topic except exact terms.
-            query_embedding = None
-            if cfg.embed_provider == "local":
-                try:
-                    from gnosis_mcp.embed import embed_texts
-
-                    vectors = embed_texts(
-                        [topic],
-                        provider="local",
-                        model=cfg.embed_model,
-                        dim=cfg.embed_dim,
-                        pooling=cfg.embed_pooling,
-                    )
-                    query_embedding = vectors[0] if vectors else None
-                except ImportError:
-                    pass
-                except Exception as exc:
-                    log.warning("Auto-embed failed (%s); serving keyword-only results", exc)
+            query_embedding = await embed_query(topic, cfg)
             results = await backend.search(
                 topic,
                 category=cat,
@@ -571,6 +540,7 @@ async def embed(request: Request) -> JSONResponse:
             url=cfg.embed_url,
             dim=cfg.embed_dim,
             pooling=cfg.embed_pooling,
+            dimensions=cfg.embed_dimensions,
         )
     except Exception as exc:
         log.warning("embed REST failed: %s", exc)

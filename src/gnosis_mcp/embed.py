@@ -67,10 +67,17 @@ def get_provider_url(provider: str, custom_url: str | None = None) -> str:
 
 
 def _build_request_openai(
-    texts: list[str], model: str, api_key: str | None, url: str
+    texts: list[str],
+    model: str,
+    api_key: str | None,
+    url: str,
+    dimensions: int | None = None,
 ) -> urllib.request.Request:
     """Build an HTTP request for OpenAI-compatible embedding APIs."""
-    payload = json.dumps({"input": texts, "model": model}).encode()
+    body: dict = {"input": texts, "model": model}
+    if dimensions:
+        body["dimensions"] = dimensions
+    payload = json.dumps(body).encode()
     headers = {
         "Content-Type": "application/json",
         "User-Agent": _USER_AGENT,
@@ -111,6 +118,7 @@ def embed_texts(
     url: str | None = None,
     dim: int | None = None,
     pooling: str | None = None,
+    dimensions: int | None = None,
 ) -> list[list[float]]:
     """Embed a batch of texts using the specified provider.
 
@@ -122,6 +130,8 @@ def embed_texts(
         url: Custom endpoint URL (overrides provider default).
         dim: Embedding dimension (used by local provider for Matryoshka truncation).
         pooling: Local provider only: "mean" (default) or "cls".
+        dimensions: OpenAI-compatible providers only: requested output size,
+            sent as the `dimensions` field. None sends nothing.
 
     Returns:
         List of embedding vectors, one per input text.
@@ -141,7 +151,7 @@ def embed_texts(
         req = _build_request_ollama(texts, model, endpoint)
     else:
         # openai and custom both use OpenAI-compatible format
-        req = _build_request_openai(texts, model, api_key, endpoint)
+        req = _build_request_openai(texts, model, api_key, endpoint, dimensions)
 
     with urllib.request.urlopen(req, timeout=120) as resp:
         data = json.loads(resp.read())
@@ -162,6 +172,7 @@ async def embed_pending(
     dry_run: bool = False,
     dim: int | None = None,
     pooling: str | None = None,
+    dimensions: int | None = None,
 ) -> EmbedResult:
     """Find chunks with NULL embeddings and backfill them.
 
@@ -212,6 +223,7 @@ async def embed_pending(
                     url,
                     dim=dim,
                     **({"pooling": pooling} if pooling else {}),
+                    **({"dimensions": dimensions} if dimensions else {}),
                 )
             except Exception:
                 log.exception("Embedding batch failed (ids %d-%d)", ids[0], ids[-1])

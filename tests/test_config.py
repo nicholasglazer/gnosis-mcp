@@ -579,3 +579,27 @@ class TestSearchExcludePrefixes:
         monkeypatch.setenv("GNOSIS_MCP_SEARCH_EXCLUDE_PREFIXES", "")
         cfg = GnosisMcpConfig.from_env()
         assert cfg.search_exclude_prefixes == ()
+
+
+def test_embed_dimensions_and_query_prefix_env(monkeypatch):
+    from gnosis_mcp.config import GnosisMcpConfig
+
+    cfg = GnosisMcpConfig.from_env()
+    assert cfg.embed_dimensions is None
+    assert cfg.embed_query_prefix == ""
+
+    monkeypatch.setenv("GNOSIS_MCP_EMBED_DIMENSIONS", "1024")
+    monkeypatch.setenv("GNOSIS_MCP_EMBED_QUERY_PREFIX", "Instruct: x\nQuery:")
+    cfg = GnosisMcpConfig.from_env()
+    assert cfg.embed_dimensions == 1024
+    assert cfg.embed_query_prefix == "Instruct: x\nQuery:"
+
+
+def test_embed_dimensions_must_be_positive(monkeypatch):
+    import pytest
+
+    from gnosis_mcp.config import GnosisMcpConfig
+
+    monkeypatch.setenv("GNOSIS_MCP_EMBED_DIMENSIONS", "0")
+    with pytest.raises(ValueError, match="EMBED_DIMENSIONS"):
+        GnosisMcpConfig.from_env()

@@ -469,3 +469,59 @@ class TestContextualHeader:
     def test_with_deep_section_path(self):
         result = contextual_header("arch/overview.md", "Components > Database")
         assert result == "Document: arch/overview.md | Section: Components > Database\n\n"
+
+
+class TestEmbedDimensions:
+    """`dimensions` is forwarded to OpenAI-compatible APIs only when configured."""
+
+    def test_openai_request_sends_dimensions_when_set(self):
+        req = _build_request_openai(["a"], "m", None, "https://x/embed", dimensions=1024)
+        assert json.loads(req.data)["dimensions"] == 1024
+
+    def test_openai_request_omits_dimensions_by_default(self):
+        req = _build_request_openai(["a"], "m", None, "https://x/embed")
+        assert "dimensions" not in json.loads(req.data)
+
+    def test_embed_texts_forwards_dimensions(self, monkeypatch):
+        captured = {}
+
+        def mock_urlopen(req, timeout=None):
+            captured["payload"] = json.loads(req.data)
+
+            class MockResponse:
+                def read(self):
+                    return json.dumps({"data": [{"embedding": [0.5], "index": 0}]}).encode()
+
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *args):
+                    pass
+
+            return MockResponse()
+
+        monkeypatch.setattr(urllib.request, "urlopen", mock_urlopen)
+
+        embed_texts(["t"], "custom", "m", url="https://custom.api/embed", dimensions=256)
+        assert captured["payload"]["dimensions"] == 256
+
+    @pytest.mark.asyncio
+    async def test_embed_pending_forwards_dimensions(self, monkeypatch):
+        mock_backend = AsyncMock()
+        mock_backend.count_pending_embeddings.return_value = 1
+        mock_backend.get_pending_embeddings.side_effect = [
+            [{"id": 1, "content": "c", "title": "T", "file_path": "a.md"}],
+            [],
+        ]
+        monkeypatch.setattr("gnosis_mcp.backend.create_backend", lambda cfg: mock_backend)
+        seen = {}
+
+        def capture_embed(texts, provider, model, api_key, url, dim=None, dimensions=None):
+            seen["dimensions"] = dimensions
+            return [[0.1]] * len(texts)
+
+        monkeypatch.setattr("gnosis_mcp.embed.embed_texts", capture_embed)
+
+        config = GnosisMcpConfig(database_url=":memory:", backend="sqlite")
+        await embed_pending(config=config, provider="custom", model="m", dimensions=1024)
+        assert seen["dimensions"] == 1024
