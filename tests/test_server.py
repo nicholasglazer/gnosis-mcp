@@ -1194,3 +1194,27 @@ class TestRemoteQueryEmbedding:
 
         assert calls["embedded"] == ["how does the cache expire"]
         assert calls["query_embedding"] == [0.4, 0.5]
+
+    @pytest.mark.asyncio
+    async def test_vector_of_the_wrong_size_degrades_to_keyword_search(
+        self, writable_ctx, monkeypatch
+    ):
+        """A provider whose vectors do not fit the index must not break every search."""
+        import gnosis_mcp.embed as embed_mod
+
+        seen = []
+
+        async def _strict_search(query, *, query_embedding=None, **kwargs):
+            seen.append(query_embedding)
+            if query_embedding is not None:
+                raise RuntimeError("Dimension mismatch: expected 384, got 1536")
+            return []
+
+        monkeypatch.setattr(writable_ctx.backend, "search", _strict_search)
+        monkeypatch.setattr(embed_mod, "embed_texts", lambda texts, **kw: [[0.1] * 1536])
+        _use_remote_provider(writable_ctx)
+
+        assert json.loads(await search_docs("anything")) == []
+        assert seen[0] is not None and seen[1] is None
+        await get_context(topic="anything")
+        assert seen[2] is not None and seen[3] is None

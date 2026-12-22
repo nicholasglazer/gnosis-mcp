@@ -195,6 +195,7 @@ server {
   location /mcp {
     proxy_pass http://gnosis;
     proxy_http_version 1.1;
+    proxy_set_header Host $host;  # must be listed in GNOSIS_MCP_ALLOWED_HOSTS
     proxy_set_header Connection "";
     proxy_read_timeout 3600;  # long-lived streams
     proxy_buffering off;

@@ -1415,3 +1415,31 @@ class TestContentLinksIngest:
             ("guides/install.md", "incoming"),
             ("guides/install.md", "outgoing"),
         }
+
+
+class TestContentLinkEdgeCases:
+    def test_root_relative_link_kept_when_only_that_file_exists(self):
+        known = {"guides/setup.md", "guides/i.md"}
+        md = "[a](guides/setup.md) [b](setup.md)"
+        assert extract_content_links(md, "guides/i.md", known) == ["guides/setup.md"]
+        assert extract_content_links("[a](guides/new.md)", "guides/i.md", known) == [
+            "guides/guides/new.md"
+        ]
+
+    def test_self_link_skipped(self):
+        assert extract_content_links("[me](i.md#top)", source_path="guides/i.md") == []
+
+    def test_other_url_schemes_skipped(self):
+        md = "[a](ftp://h/x.md) [b](mailto:a@b.md) [c](HTTPS://h/x.md)"
+        assert extract_content_links(md, source_path="g/i.md") == []
+
+    def test_local_file_named_like_http_kept(self):
+        assert extract_content_links("[a](./http-api.md)", source_path="i.md") == ["http-api.md"]
+
+    def test_repeated_openers_are_linear(self):
+        import time
+
+        start = time.perf_counter()
+        for opener in ("[x](", "[", "](", '[x](.md "'):
+            assert extract_content_links(opener * 50_000, source_path="g/i.md") == []
+        assert time.perf_counter() - start < 5

@@ -17,7 +17,7 @@ from mcp.server.fastmcp.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
 
 from gnosis_mcp import __version__
-from gnosis_mcp.blocking import embed_local, embed_query, run_bounded
+from gnosis_mcp.blocking import embed_local, run_bounded, search_auto_embedded
 from gnosis_mcp.db import AppContext, app_lifespan
 
 __all__ = ["mcp"]
@@ -502,20 +502,23 @@ async def search_docs(
     limit = max(1, min(cfg.search_limit_max, limit))
     preview = cfg.content_preview_chars
 
-    # Auto-embed the query with the configured provider (local or remote) when
-    # the caller passed no vector. `embed_query` degrades to keyword-only
-    # search on any failure — ImportError, network error, wrong model name —
-    # so a misconfigured embedder never makes the whole search_docs tool raise.
-    if query_embedding is None:
-        query_embedding = await embed_query(query, cfg)
-
     try:
-        results = await ctx.backend.search(
-            query,
-            category=category,
-            limit=fetch_limit,
-            query_embedding=query_embedding,
-        )
+        # Auto-embed the query with the configured provider (local or remote)
+        # when the caller passed no vector. That path degrades to keyword-only
+        # search on any failure — ImportError, network error, wrong model name
+        # or vector size — so a misconfigured embedder never makes the whole
+        # search_docs tool raise.
+        if query_embedding is None:
+            results, query_embedding = await search_auto_embedded(
+                ctx.backend, query, cfg, category=category, limit=fetch_limit
+            )
+        else:
+            results = await ctx.backend.search(
+                query,
+                category=category,
+                limit=fetch_limit,
+                query_embedding=query_embedding,
+            )
 
         # Read-time exclusion — see `config.search_exclude_prefixes` for why this
         # is a filter here and not an ingest setting. Placed before rerank and
@@ -558,7 +561,14 @@ async def search_docs(
         # MMR runs *after* any rerank reordering (so it sees the best-scored
         # candidates) but *before* collapse-by-doc (so the collapse step still
         # enforces the hard one-per-file_path cap on the diversified output).
-        if 0.0 < cfg.mmr_lambda < 1.0 and query_embedding is not None and len(results) > 1:
+        # Candidates are re-embedded locally, so their vectors are only comparable
+        # to the query's when no remote provider is configured.
+        if (
+            0.0 < cfg.mmr_lambda < 1.0
+            and query_embedding is not None
+            and cfg.embed_provider in (None, "local")
+            and len(results) > 1
+        ):
             try:
                 doc_vecs = await embed_local([r.get("content", "") for r in results], cfg)
                 results = _apply_mmr(results, query_embedding, doc_vecs, cfg.mmr_lambda)
@@ -845,12 +855,8 @@ async def get_context(
             # keyword search alone finds nothing for one — "how does X work"
             # shares no tsvector terms with any chunk. Auto-embed exactly as
             # search_docs does, degrading to keyword-only on any failure.
-            query_embedding = await embed_query(topic, cfg)
-            results = await ctx.backend.search(
-                topic,
-                category=category,
-                limit=limit,
-                query_embedding=query_embedding,
+            results, _ = await search_auto_embedded(
+                ctx.backend, topic, cfg, category=category, limit=limit
             )
             top_accessed = await ctx.backend.get_top_accessed(
                 limit=limit,

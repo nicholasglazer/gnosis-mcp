@@ -19,7 +19,7 @@ import asyncio
 import logging
 from typing import Callable, TypeVar
 
-__all__ = ["run_bounded", "embed_local", "embed_query"]
+__all__ = ["run_bounded", "embed_local", "embed_query", "search_auto_embedded"]
 
 log = logging.getLogger("gnosis_mcp")
 
@@ -94,6 +94,7 @@ async def embed_query(text: str, cfg) -> list[float] | None:
                     api_key=cfg.embed_api_key,
                     url=cfg.embed_url,
                     dimensions=cfg.embed_dimensions,
+                    timeout=cfg.embed_timeout,
                 ),
                 timeout=cfg.embed_timeout,
             )
@@ -103,3 +104,29 @@ async def embed_query(text: str, cfg) -> list[float] | None:
         log.warning("Query embedding failed (%s); falling back to keyword search", exc)
         return None
     return vectors[0] if vectors else None
+
+
+async def search_auto_embedded(
+    backend, query: str, cfg, **kwargs
+) -> tuple[list[dict], list[float] | None]:
+    """Run `backend.search` with a query vector embedded here, not by the caller.
+
+    A vector whose size differs from the stored column makes the backend raise
+    (the default SQLite index is 384-dim, `text-embedding-3-small` returns
+    1536). The caller never asked for that vector, so the search is repeated
+    by keyword instead of failing.
+
+    Returns the results and the vector that ranked them, None for keyword-only.
+    """
+    vector = await embed_query(query, cfg)
+    if vector is not None:
+        try:
+            return await backend.search(query, query_embedding=vector, **kwargs), vector
+        except Exception as exc:
+            log.warning(
+                "Hybrid search with a %d-dim query vector failed (%s); falling back to keyword "
+                "search. Check that the embedding size matches the index.",
+                len(vector),
+                exc,
+            )
+    return await backend.search(query, query_embedding=None, **kwargs), None

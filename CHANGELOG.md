@@ -21,6 +21,9 @@ Versioning follows [Semantic Versioning](https://semver.org/) (pre-1.0).
   2560-dim Qwen3-Embedding) can fill a 1024-dim column.
 - **`GNOSIS_MCP_EMBED_QUERY_PREFIX`** prepends an instruction to queries only,
   as instruction-tuned embedders expect.
+- **`GNOSIS_MCP_ALLOWED_HOSTS`** lists the public Host values accepted on `/mcp`,
+  so a reverse proxy that forwards the original Host no longer gets a 421.
+
 ### Changed
 ### Fixed
 
@@ -31,7 +34,18 @@ Versioning follows [Semantic Versioning](https://semver.org/) (pre-1.0).
   those neighbours, returned paths `get_doc` could not open, and
   `get_graph_stats` listed linked documents as orphans. Markdown links are now
   resolved against the linking document's directory, with the anchor and title
-  dropped; wikilinks are unchanged.
+  dropped; wikilinks are unchanged. A link written relative to the docs root
+  still joins when only that reading names an ingested file. **Unchanged files
+  are skipped on ingest, so run `gnosis-mcp ingest <path> --force` once to
+  rebuild the links of an existing database.**
+- **Link extraction could stall on a crafted document.** The pattern backtracked
+  cubically on repeated `[x](`; 16 kB took half a minute. It is now linear.
+- **One chunk the provider rejects no longer blocks every chunk after it.**
+  `embed` retries a failed batch chunk by chunk and skips what fails alone. After
+  three failures in a row it asks the provider for a trivial embedding and stops
+  only if that fails too.
+- An embedding API key with a stray newline is trimmed, and one with other
+  control characters is refused without being written to the log.
 
 ### Security
 

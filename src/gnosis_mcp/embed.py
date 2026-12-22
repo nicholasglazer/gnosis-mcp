@@ -17,8 +17,8 @@ __all__ = ["embed_texts", "embed_pending", "get_provider_url", "contextual_heade
 
 log = logging.getLogger("gnosis_mcp")
 _USER_AGENT = f"gnosis-mcp/{__version__}"
-# embed_pending stops after this many chunks in a row fail on their own: that is an outage,
-# not one bad chunk.
+# After this many chunks in a row fail on their own, embed_pending asks the provider for a
+# trivial embedding to tell an outage from a run of bad chunks.
 _MAX_CONSECUTIVE_FAILURES = 3
 
 # Default URLs per provider
@@ -86,6 +86,11 @@ def _build_request_openai(
         "User-Agent": _USER_AGENT,
     }
     if api_key:
+        api_key = api_key.strip()
+        # http.client rejects such a header with an error that quotes it in full,
+        # which would put the key in the log.
+        if not api_key.isprintable():
+            raise ValueError("embedding API key contains control characters")
         headers["Authorization"] = f"Bearer {api_key}"
     return urllib.request.Request(url, data=payload, headers=headers, method="POST")
 
@@ -122,6 +127,7 @@ def embed_texts(
     dim: int | None = None,
     pooling: str | None = None,
     dimensions: int | None = None,
+    timeout: float = 120,
 ) -> list[list[float]]:
     """Embed a batch of texts using the specified provider.
 
@@ -135,6 +141,7 @@ def embed_texts(
         pooling: Local provider only: "mean" (default) or "cls".
         dimensions: OpenAI-compatible providers only: requested output size,
             sent as the `dimensions` field. None sends nothing.
+        timeout: Remote providers only: socket timeout in seconds.
 
     Returns:
         List of embedding vectors, one per input text.
@@ -156,7 +163,7 @@ def embed_texts(
         # openai and custom both use OpenAI-compatible format
         req = _build_request_openai(texts, model, api_key, endpoint, dimensions)
 
-    with urllib.request.urlopen(req, timeout=120) as resp:
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
         data = json.loads(resp.read())
 
     if provider == "ollama":
@@ -205,7 +212,7 @@ async def embed_pending(
             return EmbedResult(embedded=0, total_null=0, errors=0)
 
         def embed(texts: list[str]) -> list[list[float]]:
-            return embed_texts(
+            vectors = embed_texts(
                 texts,
                 provider,
                 model,
@@ -215,6 +222,18 @@ async def embed_pending(
                 **({"pooling": pooling} if pooling else {}),
                 **({"dimensions": dimensions} if dimensions else {}),
             )
+            if len(vectors) != len(texts):
+                raise ValueError(
+                    f"provider returned {len(vectors)} vectors for {len(texts)} texts"
+                )
+            return vectors
+
+        def provider_answers() -> bool:
+            try:
+                embed(["ping"])
+            except Exception:
+                return False
+            return True
 
         embedded = 0
         errors = 0
@@ -253,17 +272,22 @@ async def embed_pending(
                     if len(ids) == 1:
                         raise RuntimeError("single-chunk batch failed")
                     vector = embed([text])[0]
-                except Exception:
-                    log.warning("Embedding chunk %d failed, skipping it in this run", row_id)
+                except Exception as exc:
+                    log.warning(
+                        "Embedding chunk %d failed, skipping it in this run: %s", row_id, exc
+                    )
                     failed.add(row_id)
                     errors += 1
                     consecutive_failures += 1
                     if consecutive_failures >= _MAX_CONSECUTIVE_FAILURES:
-                        log.error(
-                            "%d chunks in a row failed: the provider looks down, stopping",
-                            consecutive_failures,
-                        )
-                        return EmbedResult(embedded=embedded, total_null=total_null, errors=errors)
+                        # Oversized chunks sit next to each other when they come from one
+                        # document, so a run of failures alone does not mean an outage.
+                        if not provider_answers():
+                            log.error("The embedding provider does not answer, stopping")
+                            return EmbedResult(
+                                embedded=embedded, total_null=total_null, errors=errors
+                            )
+                        consecutive_failures = 0
                     continue
                 await backend.set_embedding(row_id, vector)
                 embedded += 1

@@ -291,7 +291,8 @@ Qwen3-Embedding: `Instruct: Given a question, retrieve the passage that answers 
 `search_docs`, `get_context`, `/api/search` and `/api/context` embed the query
 with the configured provider, local or remote, unless the caller passes
 `query_embedding`. A remote call is time-boxed by `GNOSIS_MCP_EMBED_TIMEOUT`;
-any failure falls back to keyword-only search.
+any failure falls back to keyword-only search. A remote provider therefore
+receives the text of every query, and each search waits for its answer.
 
 ---
 

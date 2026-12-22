@@ -23,6 +23,7 @@ import logging
 import posixpath
 import re
 import tomllib
+from collections.abc import Container
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -349,35 +350,63 @@ def extract_typed_relations(markdown: str) -> list[tuple[str, str]]:
     return results
 
 
-def extract_content_links(markdown: str, source_path: str | None = None) -> list[str]:
+# `[^()\n]*` stops at the next parenthesis, which keeps the scan linear: a pattern that
+# also matches the link text backtracks for seconds on a few kB of repeated "[x](".
+_MD_LINK_TARGET_RE = re.compile(r"\]\(([^()\n]*)\)")
+_URL_SCHEME_RE = re.compile(r"[A-Za-z][A-Za-z0-9+.\-]*:")
+
+
+def _link_path(raw: str) -> str | None:
+    """Return the ``.md`` path in a markdown link destination, or None.
+
+    Drops an optional ``"title"`` and an optional ``#anchor``.
+    """
+    target = raw.strip()
+    if target[-1:] in ("'", '"'):
+        start = target.find(target[-1])
+        if start > 0 and target[start - 1].isspace():
+            target = target[:start].rstrip()
+    target = target.split("#", 1)[0]
+    return target if target.endswith(".md") and target != ".md" else None
+
+
+def extract_content_links(
+    markdown: str,
+    source_path: str | None = None,
+    known_paths: Container[str] = (),
+) -> list[str]:
     """Extract markdown links ``[text](path.md)`` and ``[[wikilinks]]`` from body content.
 
     Only extracts links to local files (skips URLs, globs). A ``#anchor`` or a
     ``"title"`` after the path is dropped. With ``source_path`` (the linking
     document's own path), markdown links are resolved against its directory the
     way a renderer would, so ``../arch/x.md`` from ``guides/a.md`` becomes
-    ``arch/x.md``; links that resolve above the root are skipped.
+    ``arch/x.md``; links that resolve above the root, or to the document itself,
+    are skipped. A link that resolves to nothing in ``known_paths`` but matches
+    one of them as written was meant relative to the docs root and is kept so.
     Returns deduplicated list of path strings.
     """
     if markdown.startswith("---"):
-        end = markdown.find("\n---", 3)
-        body = markdown[end + 4 :] if end != -1 else markdown
+        end = markdown.find("---", 3)
+        body = markdown[end + 3 :] if end != -1 else markdown
     else:
         body = markdown
 
     paths: list[str] = []
-    # Standard markdown links: [text](path.md), [text](../path.md#anchor),
-    # [text](path.md "Title")
-    base_dir = posixpath.dirname(source_path) if source_path else None
-    for m in re.finditer(r"\[.*?\]\(([^)#]+?\.md)(?:#[^)\s]*)?(?:\s+[\"'][^)]*[\"'])?\)", body):
-        target = m.group(1).strip()
-        if base_dir is not None and not target.startswith(("/", "http")):
-            target = posixpath.normpath(posixpath.join(base_dir, target))
-            if target == ".." or target.startswith("../"):
+    for m in _MD_LINK_TARGET_RE.finditer(body):
+        target = _link_path(m.group(1))
+        if target is None or _URL_SCHEME_RE.match(target):
+            continue
+        if source_path is not None and not target.startswith("/"):
+            resolved = posixpath.normpath(posixpath.join(posixpath.dirname(source_path), target))
+            if resolved not in known_paths and target in known_paths:
+                resolved = target
+            if resolved == source_path or resolved == ".." or resolved.startswith("../"):
                 continue
+            target = resolved
         paths.append(target)
     # Wikilinks: [[path]] or [[path.md]]
-    for m in re.finditer(r"\[\[([^\]|]+)\]\]", body):
+    for m in re.finditer(r"\[\[([^\[\]|]+)\]\]", body):
         paths.append(m.group(1))
 
     # Dedupe, skip URLs, skip globs
@@ -385,7 +414,7 @@ def extract_content_links(markdown: str, source_path: str | None = None) -> list
     result: list[str] = []
     for p in paths:
         p = p.strip()
-        if p in seen or p.startswith("http") or "*" in p or "?" in p:
+        if p in seen or p.startswith(("http://", "https://")) or "*" in p or "?" in p:
             continue
         seen.add(p)
         result.append(p)
@@ -1124,6 +1153,7 @@ async def ingest_path(
         has_hash = await backend.has_column(table_name, "content_hash")
         has_tags = await backend.has_column(table_name, "tags")
 
+        known_paths = {f.relative_to(base).as_posix() for f in files}
         total_files = len(files)
         for idx, f in enumerate(files, 1):
             rel = str(f.relative_to(base))
@@ -1244,7 +1274,9 @@ async def ingest_path(
                         )
 
             # Extract content links from body (markdown links and wikilinks)
-            content_links = extract_content_links(md_text, source_path=Path(rel).as_posix())
+            content_links = extract_content_links(
+                md_text, source_path=Path(rel).as_posix(), known_paths=known_paths
+            )
             if content_links:
                 try:
                     cl_inserted = await backend.insert_links(

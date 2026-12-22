@@ -30,7 +30,7 @@ from starlette.routing import Mount, Route
 
 from gnosis_mcp import __version__
 from gnosis_mcp.backend import DocBackend, create_backend
-from gnosis_mcp.blocking import embed_query
+from gnosis_mcp.blocking import search_auto_embedded
 from gnosis_mcp.config import GnosisMcpConfig
 
 __all__ = ["create_rest_app", "create_combined_app"]
@@ -266,15 +266,8 @@ async def search(request: Request) -> JSONResponse:
     # Auto-embed for hybrid search with the configured provider (local or remote).
     # Degrade to keyword search on any failure so /api/search never 500s
     # because of a transient HF outage or a mis-set GNOSIS_MCP_EMBED_MODEL.
-    query_embedding = await embed_query(q, cfg)
-
     try:
-        results = await backend.search(
-            q,
-            category=category,
-            limit=limit,
-            query_embedding=query_embedding,
-        )
+        results, _ = await search_auto_embedded(backend, q, cfg, category=category, limit=limit)
         preview = cfg.content_preview_chars
         items = []
         for r in results:
@@ -391,13 +384,7 @@ async def get_context(request: Request) -> JSONResponse:
             # Same auto-embed as /api/search: a natural-language topic matches
             # nothing by keyword alone, so without the vector leg this endpoint
             # returned [] for every topic except exact terms.
-            query_embedding = await embed_query(topic, cfg)
-            results = await backend.search(
-                topic,
-                category=cat,
-                limit=limit,
-                query_embedding=query_embedding,
-            )
+            results, _ = await search_auto_embedded(backend, topic, cfg, category=cat, limit=limit)
             top_accessed = await backend.get_top_accessed(
                 limit=limit,
                 days=30,

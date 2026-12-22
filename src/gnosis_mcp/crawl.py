@@ -685,6 +685,7 @@ async def crawl_url(
                                 url=gnosis_config.embed_url,
                                 batch_size=gnosis_config.embed_batch_size,
                                 dim=gnosis_config.embed_dim,
+                                dimensions=gnosis_config.embed_dimensions,
                             )
                         else:
                             log.warning("Skipping --embed: no provider configured")

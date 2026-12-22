@@ -506,7 +506,8 @@ class TestEmbedPendingSkipsBadChunks:
         config = GnosisMcpConfig(database_url=":memory:", backend="sqlite")
         result = await embed_pending(config=config, provider="openai", model="m", batch_size=10)
 
-        assert calls == [10, 1, 1, 1]
+        # The batch, three chunks alone, then the probe that confirms the outage.
+        assert calls == [10, 1, 1, 1, 1]
         assert result.embedded == 0
         assert result.errors == 3
 
@@ -609,3 +610,47 @@ class TestEmbedDimensions:
         config = GnosisMcpConfig(database_url=":memory:", backend="sqlite")
         await embed_pending(config=config, provider="custom", model="m", dimensions=1024)
         assert seen["dimensions"] == 1024
+
+
+class TestApiKeyNeverQuoted:
+    def test_surrounding_whitespace_trimmed(self):
+        req = _build_request_openai(["a"], "m", "sk-test\n", "https://x/embed")
+        assert req.get_header("Authorization") == "Bearer sk-test"
+
+    def test_control_character_refused_without_quoting_the_key(self):
+        with pytest.raises(ValueError) as exc:
+            _build_request_openai(["a"], "m", "sk-\ntest", "https://x/embed")
+        assert "sk-" not in str(exc.value)
+
+
+class TestEmbedPendingBadRuns:
+    @staticmethod
+    async def _run(monkeypatch, embed, batch_size):
+        pending = {i: f"bad{i}" if i in (4, 5, 6, 7) else f"ok{i}" for i in range(1, 13)}
+        backend = TestEmbedPendingSkipsBadChunks._backend(pending)
+        monkeypatch.setattr("gnosis_mcp.backend.create_backend", lambda cfg: backend)
+        monkeypatch.setattr("gnosis_mcp.embed.embed_texts", embed)
+        config = GnosisMcpConfig(database_url=":memory:", backend="sqlite")
+        result = await embed_pending(
+            config=config, provider="openai", model="m", batch_size=batch_size
+        )
+        return result, list(pending)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("batch_size", [1, 5, 50])
+    async def test_adjacent_bad_chunks_do_not_look_like_an_outage(self, monkeypatch, batch_size):
+        def embed(texts, provider, model, api_key, url, dim=None):
+            if any("bad" in t for t in texts):
+                raise RuntimeError("input too long")
+            return [[0.1]] * len(texts)
+
+        result, left = await self._run(monkeypatch, embed, batch_size)
+        assert left == [4, 5, 6, 7]
+        assert (result.embedded, result.errors) == (8, 4)
+
+    @pytest.mark.asyncio
+    async def test_empty_answer_counts_as_failure(self, monkeypatch):
+        result, left = await self._run(monkeypatch, lambda *a, **k: [], 5)
+        assert result.embedded == 0
+        assert result.errors == 3
+        assert len(left) == 12
