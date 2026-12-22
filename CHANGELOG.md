@@ -8,6 +8,13 @@ Versioning follows [Semantic Versioning](https://semver.org/) (pre-1.0).
 ## [Unreleased]
 
 ### Added
+### Changed
+### Fixed
+### Security
+
+## [0.17.6] - 2026-12-22
+
+### Added
 
 - **Queries are embedded with a remote provider too.** `search_docs`,
   `get_context`, `/api/search` and `/api/context` auto-embedded the query only
@@ -23,9 +30,27 @@ Versioning follows [Semantic Versioning](https://semver.org/) (pre-1.0).
   as instruction-tuned embedders expect.
 - **`GNOSIS_MCP_ALLOWED_HOSTS`** lists the public Host values accepted on `/mcp`,
   so a reverse proxy that forwards the original Host no longer gets a 421.
+- **`GNOSIS_MCP_EMBED_POOLING`** selects `mean` (default) or `cls` for the local
+  embedder. BGE dense models are trained on the `[CLS]` vector and rank worse
+  with mean pooling.
+- `search_docs` and `get_doc` carry the `anthropic/alwaysLoad` hint, so clients
+  that defer MCP tools behind a tool search still list them.
 
 ### Changed
+
+- **`search_docs` leaves out `git-history/` documents by default**, because
+  commit messages were burying the real documentation. `search_git_history` and
+  an explicit `category=` still return them. Set
+  `GNOSIS_MCP_SEARCH_EXCLUDE_PREFIXES` to an empty value for the old behaviour.
+- **With a remote embedding provider, the text of every search query is now sent
+  to that provider**, and each search waits for its answer. Pass
+  `query_embedding` yourself or unset `GNOSIS_MCP_EMBED_PROVIDER` to avoid it.
+
 ### Fixed
+
+- **A slow local embedding no longer blocks every other request.** Inference runs
+  off the event loop and gives up after `GNOSIS_MCP_EMBED_TIMEOUT` (default 15
+  seconds), falling back to keyword search.
 
 - **Body links were stored as written, so many never joined a document.**
   `[x](../arch/overview.md)` in `guides/install.md` was stored as

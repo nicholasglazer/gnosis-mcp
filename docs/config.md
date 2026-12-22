@@ -272,6 +272,16 @@ Bearer token for the remote provider.
 Default **`50`**. Minimum `1`. Balances provider rate limits against ingest
 throughput.
 
+### `GNOSIS_MCP_EMBED_POOLING`
+
+Default **`mean`**. Local provider only. Use `cls` for BGE dense models
+(`bge-m3`, `bge-base`, `bge-large`), which are trained on the `[CLS]` vector.
+
+### `GNOSIS_MCP_EMBED_TIMEOUT`
+
+Default **`15`** seconds. How long a search waits for its query to be embedded
+before it falls back to keyword-only results.
+
 ### `GNOSIS_MCP_EMBED_DIMENSIONS`
 
 Unset by default. Minimum `1`. For `openai` and `custom` providers, sent as the
@@ -293,6 +303,16 @@ with the configured provider, local or remote, unless the caller passes
 `query_embedding`. A remote call is time-boxed by `GNOSIS_MCP_EMBED_TIMEOUT`;
 any failure falls back to keyword-only search. A remote provider therefore
 receives the text of every query, and each search waits for its answer.
+
+---
+
+## Search scope
+
+### `GNOSIS_MCP_SEARCH_EXCLUDE_PREFIXES`
+
+Default **`git-history/`**. Comma-separated path prefixes that `search_docs`
+leaves out when no `category` is given. An empty value excludes nothing.
+`search_git_history` is not affected.
 
 ---
 
