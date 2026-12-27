@@ -11,6 +11,7 @@
   <a href="https://pypi.org/project/gnosis-mcp/"><img src="https://img.shields.io/pypi/pyversions/gnosis-mcp" alt="Python"></a>
   <a href="https://github.com/nicholasglazer/gnosis-mcp/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="MIT License"></a>
   <a href="https://github.com/nicholasglazer/gnosis-mcp/actions"><img src="https://github.com/nicholasglazer/gnosis-mcp/actions/workflows/publish.yml/badge.svg" alt="CI"></a>
+  <a href="https://www.tensorblock.co/mcp/servers/github-nicholasglazer-gnosis-mcp-37b378d0"><img src="https://mcp-index.tensorblock.co/v1/servers/github-nicholasglazer-gnosis-mcp-37b378d0/badge.svg" alt="Indexed on TensorBlock MCP Index" /></a>
 </p>
 
 <p>
