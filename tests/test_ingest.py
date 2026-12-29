@@ -434,12 +434,12 @@ class TestChunkByHeadings:
             if "```python" in cc["content"]:
                 assert cc["content"].count("```") >= 2
 
-    def test_table_not_split(self):
-        """Tables should never be split across chunks."""
+    def test_table_within_limit_not_split(self):
+        """A table that fits in one chunk is never split across chunks."""
         rows = "\n".join(f"| col{i}a | col{i}b |" for i in range(20))
         table = f"| Header A | Header B |\n| --- | --- |\n{rows}"
         md = f"# Doc\n\nBefore table.\n\n{table}\n\nAfter table."
-        chunks = chunk_by_headings(md, "test.md", max_chunk_size=200)
+        chunks = chunk_by_headings(md, "test.md", max_chunk_size=500)
         table_chunks = [c for c in chunks if "Header A" in c["content"]]
         assert len(table_chunks) >= 1
         # Table header and last row should be in the same chunk
@@ -658,6 +658,47 @@ class TestSplitParagraphsSafe:
         text = "\n\n".join(parts)
         result = _split_paragraphs_safe(text, 50)
         assert len(result) >= 3
+
+
+class TestOversizedTables:
+    """A table longer than the chunk limit is split by whole rows, header repeated."""
+
+    HEADER = "| Name | Value |\n| --- | --- |"
+
+    def _table(self, n: int) -> str:
+        return self.HEADER + "\n" + "\n".join(f"| row{i:02d} | value {i} |" for i in range(n))
+
+    def test_oversized_table_split_into_valid_tables(self):
+        md = f"# Doc\n\nIntro.\n\n## Data\n\n{self._table(40)}\n\nOutro."
+        chunks = chunk_by_headings(md, "test.md", max_chunk_size=300)
+        with_rows = [c["content"] for c in chunks if "| row" in c["content"]]
+        assert len(with_rows) > 1
+        seen = []
+        for content in with_rows:
+            assert len(content) <= 300
+            lines = [ln for ln in content.split("\n") if ln.startswith("|")]
+            assert lines[:2] == self.HEADER.split("\n")
+            seen += [ln.split("|")[1].strip() for ln in lines[2:]]
+        assert seen == [f"row{i:02d}" for i in range(40)]
+
+    def test_table_without_blank_lines_around_it(self):
+        text = "Lead line\n" + self._table(40)
+        parts = _split_paragraphs_safe(text, 300)
+        assert len(parts) > 1
+        assert parts[0].startswith("Lead line")
+        assert all(len(p) <= 300 for p in parts)
+        assert sum(p.count("| row") for p in parts) == 40
+
+    def test_row_longer_than_limit_stays_whole(self):
+        long_row = "| big | " + "x" * 400 + " |"
+        text = self.HEADER + "\n| a | 1 |\n" + long_row + "\n| b | 2 |"
+        parts = _split_paragraphs_safe(text, 100)
+        assert [p for p in parts if long_row in p] == [self.HEADER + "\n" + long_row]
+
+    def test_table_inside_code_block_not_split(self):
+        code = "```\n" + self._table(40) + "\n```"
+        parts = _split_paragraphs_safe(code, 300)
+        assert parts == [code]
 
 
 # ---------------------------------------------------------------------------
